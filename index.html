@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Export Document Checker — cross-check your shipment docs before they leave the port</title>
+<meta name="description" content="A small web tool that cross-checks key fields across the Commercial Invoice, Packing List, and Bill of Lading and flags the mismatches that hold containers at the port. Built by Gamma Wira Wibowo." />
+<style>
+  :root{
+    --bg:#0f1115;--panel:#161a22;--panel2:#1b202a;--text:#e7e9ee;--muted:#9aa3b2;
+    --line:#242b37;--accent:#4a9eff;--ok:#1f9d55;--okbg:#123024;--bad:#e5484d;--badbg:#3a1518;--warn:#e2a53a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  a{color:var(--accent);text-decoration:none}
+  .wrap{max-width:1000px;margin:0 auto;padding:32px 18px 70px}
+  header h1{font-size:24px;letter-spacing:-.01em;margin-bottom:6px}
+  header p{color:var(--muted);font-size:14px;max-width:70ch}
+  .bar{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0 14px}
+  button{font:inherit;border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:9px;padding:9px 15px;cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button:hover{filter:brightness(1.08)}
+  .grid{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .grid th,.grid td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:middle}
+  .grid th{background:var(--panel2);font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+  .grid td:first-child{color:var(--muted);font-size:13px;width:190px;white-space:nowrap}
+  .grid input{width:100%;background:transparent;border:none;color:var(--text);font:inherit;padding:4px 2px;outline:none}
+  .grid input:focus{background:#0c0e13;border-radius:6px}
+  tr.mismatch td{background:var(--badbg)}
+  tr.match td{background:var(--okbg)}
+  .status{width:14px;text-align:center;padding:0!important}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%}
+  .dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.na{background:#3a4150}
+  #results{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+  #summary{font-size:16px;font-weight:600;margin-bottom:10px}
+  #summary .pill{display:inline-block;border-radius:999px;padding:3px 11px;font-size:13px;margin-right:8px}
+  .pill.ok{background:var(--okbg);color:#5fd39a;border:1px solid #1f5c3f}
+  .pill.bad{background:var(--badbg);color:#ff8a8d;border:1px solid #6b2327}
+  #issues li{margin:6px 0;font-size:14px}
+  #issues .fld{color:var(--warn);font-weight:600}
+  .hint{color:var(--muted);font-size:13px;margin-top:6px}
+  footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+  .tag{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:2px 8px;font-size:12px;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>📦 Export Document Checker</h1>
+    <p>Before a container leaves the port, the numbers on the <b>Commercial Invoice</b>, <b>Packing List</b>, and <b>Bill of Lading</b> all have to agree. One mismatched weight, quantity, or HS code can hold the box. Enter the key fields from each document and this tool flags the disagreements — client-side only, nothing is uploaded.</p>
+  </header>
+
+  <div class="bar">
+    <button class="primary" onclick="check()">Check consistency</button>
+    <button onclick="loadSample()">Load sample data</button>
+    <button onclick="clearAll()">Clear</button>
+  </div>
+
+  <table class="grid" aria-label="Document fields">
+    <thead>
+      <tr><th></th><th>Field</th><th>Commercial Invoice</th><th>Packing List</th><th>Bill of Lading</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="hint">Tip: leave a cell blank if that document doesn't carry the field — only filled cells are compared. Numbers ignore commas, spaces, and units (e.g. "18,500 kg" = "18500").</p>
+
+  <div id="results" hidden>
+    <div id="summary"></div>
+    <ul id="issues"></ul>
+  </div>
+
+  <footer>
+    Built by <b>Gamma Wira Wibowo</b> — export operations by day, junior web developer. A small, real tool for a real problem I handle every week.
+    <div style="margin-top:8px">
+      <span class="tag">HTML</span><span class="tag">CSS</span><span class="tag">JavaScript</span><span class="tag">No backend</span><span class="tag">Client-side only</span>
+    </div>
+    <div style="margin-top:8px"><a href="https://github.com/Gamskie">github.com/Gamskie</a> · <a href="https://linkedin.com/in/gammawira">linkedin.com/in/gammawira</a></div>
+  </footer>
+</div>
+
+<script>
+// Fields checked across the three documents. type "num" fields are compared numerically.
+const FIELDS = [
+  {key:'consignee', label:'Consignee / Buyer', type:'text'},
+  {key:'invoiceNo', label:'Invoice No.', type:'text'},
+  {key:'container', label:'Container No.', type:'text'},
+  {key:'seal', label:'Seal No.', type:'text'},
+  {key:'packages', label:'No. of packages', type:'num'},
+  {key:'netWt', label:'Net weight (kg)', type:'num'},
+  {key:'grossWt', label:'Gross weight (kg)', type:'num'},
+  {key:'hsCode', label:'HS Code', type:'text'},
+  {key:'pol', label:'Port of Loading', type:'text'},
+  {key:'pod', label:'Port of Discharge', type:'text'},
+  {key:'description', label:'Goods description', type:'text'},
+];
+const DOCS = ['invoice','packing','bl'];
+
+const rowsEl = document.getElementById('rows');
+FIELDS.forEach(f=>{
+  const tr=document.createElement('tr');
+  tr.id='row-'+f.key;
+  tr.innerHTML = `<td class="status"><span class="dot na" id="dot-${f.key}"></span></td>`+
+    `<td>${f.label}</td>`+
+    DOCS.map(d=>`<td><input id="${f.key}-${d}" data-key="${f.key}" data-doc="${d}" autocomplete="off" placeholder="—"></td>`).join('');
+  rowsEl.appendChild(tr);
+});
+
+function norm(v,type){
+  if(v==null) return '';
+  let s=String(v).trim();
+  if(s==='') return '';
+  if(type==='num'){ s=s.replace(/[, ]/g,'').replace(/[a-zA-Z]+$/,''); const n=parseFloat(s); return isNaN(n)?s.toLowerCase():String(n); }
+  return s.toLowerCase().replace(/\s+/g,' ');
+}
+
+function check(){
+  let passed=0, issues=[];
+  FIELDS.forEach(f=>{
+    const raw = DOCS.map(d=>document.getElementById(`${f.key}-${d}`).value);
+    const vals = raw.map(v=>norm(v,f.type));
+    const filled = vals.filter(v=>v!=='');
+    const tr=document.getElementById('row-'+f.key), dot=document.getElementById('dot-'+f.key);
+    tr.classList.remove('mismatch','match'); dot.className='dot na';
+    if(filled.length<2) return; // nothing to compare
+    const allSame = filled.every(v=>v===filled[0]);
+    if(allSame){ tr.classList.add('match'); dot.className='dot ok'; passed++; }
+    else{
+      tr.classList.add('mismatch'); dot.className='dot bad';
+      const shown = DOCS.map((d,i)=>raw[i].trim()? `${docName(d)}: "${raw[i].trim()}"`:null).filter(Boolean).join('  vs  ');
+      issues.push(`<span class="fld">${f.label}</span> — ${shown}`);
+    }
+  });
+  // sanity: net <= gross per document
+  DOCS.forEach(d=>{
+    const net=parseFloat(norm(document.getElementById('netWt-'+d).value,'num'));
+    const gross=parseFloat(norm(document.getElementById('grossWt-'+d).value,'num'));
+    if(!isNaN(net)&&!isNaN(gross)&&net>gross){
+      issues.push(`<span class="fld">Weight sanity (${docName(d)})</span> — net (${net}) is greater than gross (${gross}); that can't be right`);
+    }
+  });
+  render(passed, issues);
+}
+
+function docName(d){return d==='invoice'?'Invoice':d==='packing'?'Packing List':'B/L';}
+
+function render(passed, issues){
+  const res=document.getElementById('results'); res.hidden=false;
+  const sum=document.getElementById('summary');
+  sum.innerHTML = `<span class="pill ok">${passed} checks passed</span>`+
+    `<span class="pill bad">${issues.length} issue${issues.length!==1?'s':''} found</span>`;
+  const ul=document.getElementById('issues'); ul.innerHTML='';
+  if(issues.length===0){
+    ul.innerHTML=`<li>✅ No mismatches in the fields you filled in. Documents look consistent.</li>`;
+  } else {
+    issues.forEach(i=>{ const li=document.createElement('li'); li.innerHTML='⚠️ '+i; ul.appendChild(li); });
+  }
+  res.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+function set(id,v){document.getElementById(id).value=v;}
+function loadSample(){
+  // anonymised sample with two deliberate mismatches (gross weight + HS code) to demo the tool
+  const s={
+    consignee:['GLOBAL TRADE LLC','GLOBAL TRADE LLC','GLOBAL TRADE LLC'],
+    invoiceNo:['INV-2026-014','INV-2026-014',''],
+    container:['MSCU1234567','MSCU1234567','MSCU1234567'],
+    seal:['FJ2601','FJ2601','FJ2601'],
+    packages:['800','800','800'],
+    netWt:['18000','18000','18000'],
+    grossWt:['18500','18500','18050'],           // mismatch: B/L differs
+    hsCode:['4402.90','4402.90','4402.10'],       // mismatch: B/L differs
+    pol:['Semarang','Semarang','Semarang'],
+    pod:['Rotterdam','Rotterdam','Rotterdam'],
+    description:['Coconut shell charcoal briquettes','Coconut shell charcoal briquettes','Charcoal briquettes'],
+  };
+  FIELDS.forEach(f=>DOCS.forEach((d,i)=>set(`${f.key}-${d}`, s[f.key]? s[f.key][i]:'')));
+  check();
+}
+function clearAll(){
+  FIELDS.forEach(f=>DOCS.forEach(d=>{ set(`${f.key}-${d}`,''); }));
+  FIELDS.forEach(f=>{const tr=document.getElementById('row-'+f.key);tr.classList.remove('mismatch','match');document.getElementById('dot-'+f.key).className='dot na';});
+  document.getElementById('results').hidden=true;
+}
+</script>
+</body>
+</html>
